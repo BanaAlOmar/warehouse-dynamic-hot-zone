@@ -1,0 +1,11 @@
+handling_s,kappa_m,design,B_star
+30,181.0,holdout,100
+30,181.0,insample,0
+60,211.0,holdout,100
+60,211.0,insample,0
+90,241.0,holdout,50
+90,241.0,insample,0
+120,271.0,holdout,50
+120,271.0,insample,0
+180,331.0,holdout,50
+180,331.0,insample,0

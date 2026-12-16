@@ -56,6 +56,26 @@ class Layout:
         # prime order: slots sorted by distance to depot
         self.prime_rank = np.argsort(np.argsort(self.slot_depot))
         self.slot_x = a * AISLE_PITCH
+        # aisle-end access nodes and offsets, used by slot_distance (revision R1-2/R2-4)
+        self._node_f = a * nC + b
+        self._node_b = a * nC + b + 1
+        self._off_f = y + CROSS_W / 2
+        self._off_b = (self.aisle_len - y) + CROSS_W / 2
+
+    def slot_distance(self, i, j):
+        """Shortest walking distance between slots i and j (vectorized, metres).
+        Same aisle and block: straight walk along the aisle. Otherwise: leave
+        through the front or back aisle end, travel on the intersection graph,
+        and enter the target aisle from its front or back end. Consistent with
+        the depot-distance construction above."""
+        i = np.asarray(i); j = np.asarray(j)
+        same = (self.slot_a[i] == self.slot_a[j]) & (self.slot_b[i] == self.slot_b[j])
+        best = np.full(np.broadcast(i, j).shape, np.inf)
+        for ni, oi in ((self._node_f, self._off_f), (self._node_b, self._off_b)):
+            for nj, oj in ((self._node_f, self._off_f), (self._node_b, self._off_b)):
+                best = np.minimum(best, oi[i] + self.D_int[ni[i], nj[j]] + oj[j])
+        direct = np.abs(self.slot_y[i] - self.slot_y[j])
+        return np.where(same, direct, best)
 
     def route_lengths(self, order_aisle, order_block, order_y, order_ptr, policy='sshape'):
         """Vectorized-ish route length per order.

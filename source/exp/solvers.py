@@ -13,7 +13,7 @@ from scipy.sparse import coo_matrix
 # ----------------------------------------------------------------------------
 # A1 : budgeted greedy over the shared pool
 # ----------------------------------------------------------------------------
-def solve_a1(prob, max_iter=2000, LEV=1600, TOPK=200, EMPTY=400):
+def solve_a1(prob, max_iter=2000, LEV=1600, TOPK=200, EMPTY=400, trace=None):
     """Greedy: repeatedly move the decision SKU whose relocation to its best
     available candidate slot yields the largest objective decrease, until the
     budget binds or no positive move remains. Operates on the shared pool T.
@@ -24,7 +24,14 @@ def solve_a1(prob, max_iter=2000, LEV=1600, TOPK=200, EMPTY=400):
     See Deviation D11: an interim commit clamped these to 400/40/60 "for speed,"
     which silently under-searched and understated A1 by ~0.35pp; the full-pool
     defaults are the correct, well-posed greedy and reproduce the Pass-1 figure
-    at ~4.5s/week (deterministic; verified 7/9 weeks bit-identical to the run)."""
+    at ~4.5s/week (deterministic; verified 7/9 weeks bit-identical to the run).
+
+    Budget accounting (revision R2-3): the budget is charged on the set of
+    SKUs whose CURRENT slot differs from the start-of-week slot (``changed``),
+    i.e. Lemma 1's final-state count. An SKU touched by several greedy
+    operations is charged once; an SKU returned to its original slot is
+    released.  Passing a list as ``trace`` records every applied operation
+    (sku, source, target, occupant) without changing the result."""
     lay = prob.lay
     assign = prob.prev.copy()
     d = lay.slot_depot
@@ -88,6 +95,8 @@ def solve_a1(prob, max_iter=2000, LEV=1600, TOPK=200, EMPTY=400):
             break
         _, sku, tgt, occupant = best
         src = int(assign[sku])
+        if trace is not None:
+            trace.append((int(sku), src, int(tgt), int(occupant)))
         if occupant >= 0 and occupant != sku:
             assign[sku], assign[occupant] = tgt, src
             occ[tgt], occ[src] = sku, occupant
@@ -553,3 +562,159 @@ def solve_mip(prob, n_sku=200, time_limit=120, verbose=False):
     return {"status": status, "mip_obj_subset": obj, "bound": bound,
             "solve_s": solve_s, "B_sub": B_sub, "n_sku": n_sku,
             "Ssub": Ssub, "sub_travel": sub_travel}
+
+
+# ----------------------------------------------------------------------------
+# Revision R1-3 / R2-5: exact benchmark on the SAME feasible set as A1
+# ----------------------------------------------------------------------------
+def _fullpool_arrays(prob):
+    S = np.asarray(prob.S, dtype=int)
+    d_T = prob.d_T
+    own = np.asarray(prob.own_T, dtype=int)          # T-index of each SKU's own slot
+    f = prob.f[S].astype(float)
+    C = 2.0 * f[:, None] * (d_T[None, :] - d_T[own][:, None])   # surrogate change
+    return S, own, C
+
+
+def solve_exact_fullpool(prob, warm_assign=None, partners_per_sku=30,
+                         empty_per_sku=5, bisect_iter=40, time_limit=300,
+                         mip_rel_gap=0.0):
+    """Certified benchmark for the budgeted problem over A1's full shared pool.
+
+    Feasible set (identical to A1 / GA / budget_repair): every decision SKU in
+    ``prob.S`` may occupy any candidate slot in ``prob.T`` (its own slot, any
+    other decision SKU's slot, or any genuinely empty slot); each slot holds at
+    most one SKU; SKUs outside S keep their slots (T contains no slot held by a
+    non-decision SKU, so none is ever displaced).  The budget counts SKUs whose
+    final slot differs from the start-of-week slot (Lemma 1), so fills cost 1
+    and exchanges cost 2, exactly as for A1.
+
+    Method.  (i) Lagrangian relaxation of the budget row: for a multiplier mu
+    the problem is a rectangular linear assignment problem with costs
+    C_ij + mu*[j != own(i)], solved exactly by ``linear_sum_assignment``.  Each
+    mu gives a valid lower bound L(mu) = LAP(mu) - mu*B on the full-pool
+    optimum, and every LAP solution with <= B moves is feasible.  Bisection on
+    mu maximises the bound.  (ii) A MIP over a sparse arc set (all arcs used by
+    any LAP solution, all arcs of ``warm_assign``, top pairwise-exchange
+    partners, nearest empty slots, identity arcs) recombines the near-optimal
+    solutions.  The reported ``certified_gap_pct`` is the distance between the
+    best feasible solution and the Lagrangian bound for the FULL pool, so it
+    certifies optimality over the full feasible set, not only the sparse MIP.
+    """
+    from scipy.optimize import linear_sum_assignment
+    if prob.lam != 0:
+        raise ValueError("full-pool benchmark requires lambda=0")
+    S, own, C = _fullpool_arrays(prob)
+    m, nT = C.shape
+    B = int(prob.B)
+    rows = np.arange(m)
+    Mv = np.ones_like(C)
+    Mv[rows, own] = 0.0
+
+    lap_solutions = []
+    t0 = time.time()
+
+    def lap(mu):
+        cols = linear_sum_assignment(C + mu * Mv)[1]
+        moves = int((cols != own).sum())
+        val = float(C[rows, cols].sum())
+        lap_solutions.append(cols)
+        return cols, moves, val, val + mu * moves - mu * B
+
+    best_lb, best_feas, best_cols = -np.inf, 0.0, own.copy()   # identity is feasible
+    cols, mv, val, lb = lap(0.0)
+    best_lb = lb if mv > B else val
+    if mv <= B:
+        best_feas, best_cols = val, cols
+        mu_star, n_bisect = 0.0, 0
+    else:
+        lo, hi = 0.0, float(max(-C.min(), 1.0)) + 1.0
+        n_bisect = 0
+        for _ in range(bisect_iter):
+            mu = 0.5 * (lo + hi)
+            cols, mv, val, lb = lap(mu)
+            n_bisect += 1
+            best_lb = max(best_lb, lb)
+            if mv <= B:
+                hi = mu
+                if val < best_feas:
+                    best_feas, best_cols = val, cols
+            else:
+                lo = mu
+            if hi - lo < 1e-9 * max(hi, 1.0):
+                break
+            if best_feas - best_lb <= 1e-9 * max(abs(best_lb), 1.0):
+                break                      # bound attained: certified optimal
+        mu_star = hi
+    lap_s = time.time() - t0
+
+    # ---- sparse MIP recombination ----
+    arcs = set((i, int(own[i])) for i in range(m))
+    for cols in lap_solutions:
+        arcs.update((i, int(c)) for i, c in enumerate(cols))
+    if warm_assign is not None:
+        for i, sku in enumerate(S):
+            arcs.add((i, prob.T_index[int(warm_assign[sku])]))
+    f = prob.f[S]
+    ds = prob.d_T[own]
+    keep = min(max(int(partners_per_sku), 1), max(m - 1, 1))
+    for i in range(m):
+        g = 2.0 * (f[i] - f) * (ds[i] - ds)
+        g[i] = -np.inf
+        for j in np.argpartition(-g, keep - 1)[:keep]:
+            if g[j] > 1e-9:
+                arcs.add((i, int(own[j]))); arcs.add((int(j), int(own[i])))
+    empty_T = np.where(prob.is_empty_T)[0]
+    if len(empty_T):
+        ek = min(int(empty_per_sku), len(empty_T))
+        for i in range(m):
+            for j in empty_T[np.argpartition(C[i, empty_T], ek - 1)[:ek]]:
+                arcs.add((i, int(j)))
+    arc = np.array(sorted(arcs), dtype=int)
+    n = len(arc)
+    cvec = C[arc[:, 0], arc[:, 1]]
+    mvec = (arc[:, 1] != own[arc[:, 0]]).astype(float)
+    k = np.arange(n)
+    A = coo_matrix((np.concatenate([np.ones(n), np.ones(n), mvec]),
+                    (np.concatenate([arc[:, 0], m + arc[:, 1], np.full(n, m + nT)]),
+                     np.concatenate([k, k, k]))), shape=(m + nT + 1, n)).tocsr()
+    lb_rows = np.concatenate([np.ones(m), np.zeros(nT), [0.0]])
+    ub_rows = np.concatenate([np.ones(m), np.ones(nT), [float(B)]])
+    t1 = time.time()
+    res = milp(c=cvec, integrality=np.ones(n), bounds=Bounds(0, 1),
+               constraints=LinearConstraint(A, lb_rows, ub_rows),
+               options={"time_limit": float(time_limit),
+                        "mip_rel_gap": float(mip_rel_gap), "presolve": True})
+    mip_s = time.time() - t1
+    mip_val = np.inf
+    if res.x is not None:
+        sel = arc[res.x > 0.5]
+        cols = np.full(m, -1, dtype=int)
+        cols[sel[:, 0]] = sel[:, 1]
+        if (cols >= 0).all():
+            mip_val = float(C[rows, cols].sum())
+            if mip_val < best_feas - 1e-9:
+                best_feas, best_cols = mip_val, cols
+    assign = prob.prev.copy()
+    assign[S] = prob.T[best_cols]
+    moves = int((assign != prob.prev).sum())
+    assert moves <= B and len(np.unique(assign)) == len(assign)
+    gain = -best_feas                         # surrogate decrease (positive = better)
+    bound_gain = -best_lb                     # no feasible solution can exceed this
+    warm_gain = np.nan
+    if warm_assign is not None:
+        warm_gain = float(prob.objective(prob.prev) - prob.objective(warm_assign))
+    return assign, {
+        "status": str(res.message), "mip_success": bool(res.success),
+        "objective_gain": gain, "lagrangian_bound_gain": bound_gain,
+        "certified_gap_pct": 100.0 * (bound_gain - gain) / max(abs(bound_gain), 1e-9),
+        "warm_a1_gain": warm_gain,
+        "gain_over_warm_pct": (100.0 * (gain - warm_gain) / warm_gain
+                               if np.isfinite(warm_gain) and warm_gain else np.nan),
+        "mu_star": mu_star, "n_lap": len(lap_solutions), "n_bisect": n_bisect,
+        "lap_s": lap_s, "mip_s": mip_s, "mip_value_gain": -mip_val,
+        "n_arcs": n, "n_sku": m, "n_slots_T": nT, "moves": moves,
+        "n_fills": int(np.isin(best_cols[best_cols != own], empty_T).sum()),
+        "candidate_scope": "full shared pool: decision SKUs S x candidate slots T "
+                           "(own, exchange and empty slots); identical to A1",
+    }

@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this code or the derived data, please cite the archived release."
+title: "Baseline sensitivity in the evaluation of forecast-driven dynamic storage assignment: code, processed inputs and results"
+authors:
+  - family-names: AlOmar
+    given-names: Ban
+    affiliation: "Higher Colleges of Technology, Abu Dhabi, United Arab Emirates"
+  - family-names: Tarazi
+    given-names: Jumana
+    affiliation: "Higher Colleges of Technology, Abu Dhabi, United Arab Emirates"
+license: MIT
+repository-code: "https://github.com/BanaAlOmar/warehouse-dynamic-hot-zone"
+type: software
+version: "1.1.0"
+# doi: 10.5281/zenodo.XXXXXXX   <- fill in after the Zenodo release is minted

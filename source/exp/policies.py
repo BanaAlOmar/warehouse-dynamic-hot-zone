@@ -23,6 +23,41 @@ def b2_coi(train_velocity, unit_vol, layout):
     return _greedy_assign(-coi, layout)
 
 
+# ---------------------------------------------------------------------------
+# Revision R1-1: additional static references
+# ---------------------------------------------------------------------------
+def class_based(train_velocity, layout, a_frac, b_frac, seed=0):
+    """Class-based (ABC) storage with explicit zone sizes.
+
+    SKUs are ranked by training velocity and split into classes A (first
+    ``a_frac`` of SKUs), B (up to ``b_frac`` cumulatively) and C (rest).  Zones
+    are the corresponding numbers of slots in increasing depot distance, so
+    zone size equals class size (dense packing, as in the fitted baseline).
+    Placement WITHIN a zone is random (seeded), which is the defining
+    difference from full-turnover storage (velocity-ordered within the zone).
+    """
+    v = np.asarray(train_velocity, dtype=float)
+    n = len(v)
+    rng = np.random.default_rng(seed)
+    order = np.argsort(-v, kind="stable")
+    slots = np.argsort(layout.slot_depot, kind="stable")[:n]
+    na = int(round(a_frac * n))
+    nb = int(round(b_frac * n))
+    assert 0 < na < nb <= n, (na, nb, n)
+    assign = np.empty(n, dtype=int)
+    for lo, hi in ((0, na), (na, nb), (nb, n)):
+        cls = order[lo:hi]
+        zone = slots[lo:hi]
+        assign[cls] = zone[rng.permutation(hi - lo)]
+    return assign
+
+
+def random_storage(n_sku, layout, seed=0):
+    """Uniform random storage over ALL slots (validity check only)."""
+    rng = np.random.default_rng(seed)
+    return rng.permutation(layout.n_slots)[:n_sku]
+
+
 def aisle_loads(assign, demand, layout):
     key = layout.slot_a[assign] + layout.n_aisles * layout.slot_b[assign]
     loads = np.zeros(layout.n_aisles * layout.n_blocks)

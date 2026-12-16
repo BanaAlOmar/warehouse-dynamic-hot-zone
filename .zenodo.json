@@ -1,0 +1,14 @@
+{
+  "title": "Baseline sensitivity in the evaluation of forecast-driven dynamic storage assignment: code, processed inputs and results",
+  "upload_type": "software",
+  "description": "Replication archive: experiment source, processed inputs and weekly result tables for the forecast-driven dynamic storage assignment study, including the revision analyses (baseline family, net savings, matched-feasible-set exact benchmark, calibration and sensitivity).",
+  "creators": [
+    {"name": "AlOmar, Ban", "affiliation": "Higher Colleges of Technology"},
+    {"name": "Tarazi, Jumana", "affiliation": "Higher Colleges of Technology"}
+  ],
+  "license": "MIT",
+  "keywords": ["warehouse slotting", "storage location assignment", "order picking", "demand forecasting", "discrete-event simulation", "relocation budget"],
+  "related_identifiers": [
+    {"identifier": "https://github.com/BanaAlOmar/warehouse-dynamic-hot-zone", "relation": "isSupplementTo", "scheme": "url"}
+  ]
+}

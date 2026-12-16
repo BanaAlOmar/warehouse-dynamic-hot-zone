@@ -65,6 +65,33 @@ The raw Warehouse Science and Online Retail II files are public but are not dupl
 - `results/robust_four_week_blocks.csv`: four-week circular-block effects per comparison.
 - `results/verification_summary.json`: machine-readable answers to the gap, scope, replay, open-assortment, and weekly-sign questions.
 
+## Revision analyses (reviewer round 1)
+
+The `source/exp/rev_*.py` scripts add the analyses requested in the first
+review round. They reuse the archived pipeline (same layout, `ReslotProblem`,
+`solve_a1`, `eval_week`) and write to `source/exp/out/revision/`; archived
+copies are in `results/revision/`.
+
+```bash
+cd source
+python exp/rev_baselines.py          # R1-1, R2-1, R2-6  (~10 min)
+python exp/rev_budget_net.py         # R1-2, R2-4, R1-5, R2-3 (~40 min)
+python exp/rev_search_controls.py    # R1-3, R2-5 (~2.5 h; exact LAP/MIP + GA)
+python exp/rev_calibration_sens.py   # R1-6, R2-8 (~40 min)
+python exp/rev_layout_scale.py       # R2-2 (~10 min)
+python exp/rev_posthoc.py            # R1-7, R2-7, R1-5 (needs budget run first)
+python inspect_locations.py          # R2-2 helper; needs raw picks (source/data)
+```
+
+New shared code: `exp/revision_common.py` (forecasters, weekly
+reclassification, relocation-effort models, budget audit, DES decomposition),
+`exp/inference.py` (block bootstrap and HAC helpers), `policies.class_based`
+and `policies.random_storage`, `Layout.slot_distance`, a non-intrusive
+`trace` argument on `solvers.solve_a1`, and `solvers.solve_exact_fullpool`
+(certified optimum over A1's full candidate pool via Lagrangian bound + MIP).
+Archived scripts and their outputs are unchanged; `solve_a1` with
+`trace=None` is bit-identical to the archived runs (verified on weeks 13-21).
+
 ## Licence
 
 Code under MIT (`LICENSE`). Derived data, result tables and report text under
@@ -74,6 +101,7 @@ CC BY 4.0 (`LICENSE-DATA`). Neither raw source dataset is redistributed; see
 
 ## Citation
 
-Manuscript under review. Until a DOI is issued, cite this repository. A Zenodo
-deposit will be minted at acceptance and the DOI added here and to the paper's
-Data Availability statement.
+Manuscript under review. Citation metadata are in `CITATION.cff`, and
+`.zenodo.json` pre-fills the Zenodo record. Enabling the GitHub-Zenodo
+integration and publishing a GitHub release mints the DOI; add it to
+`CITATION.cff`, this README and the manuscript's Data Availability statement.
