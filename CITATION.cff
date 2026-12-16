@@ -12,4 +12,4 @@ license: MIT
 repository-code: "https://github.com/BanaAlOmar/warehouse-dynamic-hot-zone"
 type: software
 version: "1.1.0"
-# doi: 10.5281/zenodo.XXXXXXX   <- fill in after the Zenodo release is minted
+doi: 10.5281/zenodo.25277710
